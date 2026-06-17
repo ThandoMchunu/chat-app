@@ -1,0 +1,11 @@
+CHAT-APP
+1. User opens app
+2. Connects to server
+3. Gets socket ID
+4. Sends message
+5. Server receives message
+6. Server stores message in DB
+7. Server broadcasts message
+8. Everyone sees it instantly
+
+Database
