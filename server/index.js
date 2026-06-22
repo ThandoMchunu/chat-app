@@ -3,11 +3,14 @@ const express = require("express");
 const http = require("http");
 const cors = require("cors");
 const { Server } = require("socket.io");
+require("dotenv").config();
+
 const supabase = require("./supabase");
 
 // Create Express app
 const app = express();
 app.use(cors());
+//app.use(express.json());
 
 // Create HTTP server
 const server = http.createServer(app);
@@ -16,8 +19,7 @@ const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
     origin: "*",
-    methods: ["GET", "POST"]
-  }
+  },
 });
 
 // When someone connects
@@ -28,7 +30,8 @@ io.on("connection", (socket) => {
   socket.on("get_messages", async () => {
     const { data, error } = await supabase
       .from("messages")
-      .select("*");
+      .select("*")
+      .order("created_at", {ascending: true});
 
     if (error) {
       console.error(error);
@@ -39,25 +42,26 @@ io.on("connection", (socket) => {
   });
 
   // User sends a message
-  socket.on("send_message", async (data) => {
-console.log("Message Received:", data); // Log the received message
+  socket.on("send_message", async (msg) => {
+//console.log("Message Received:", messageData); // Log the received message
     // Save to database
     const { error } = await supabase
       .from("messages")
       .insert([
         {
-          message: data.message,
-          time: data.time
+          username: msg.username,
+          message: msg.message,
+          
         }
       ]);
 
     if (error) {
-      console.error(error);
+      console.error("DB insert error",error);
       return;
     }
 
     // Send to everyone
-    io.emit("receive_message", data);
+    io.emit("receive_message", msg);
   });
 
   // Disconnect

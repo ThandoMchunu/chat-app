@@ -1,69 +1,42 @@
-import { useEffect, useState } from "react";
-import { socket } from "./socket";
+import { useEffect, useState} from "react";
+import {supabase} from "./supabase";
 
-function App() {
-  const [message, setMessage] = useState("");
-  const [chat, setChat] = useState([]);
+import Login from "./pages/Login";
+import Signup from "./pages/Signup";
+import Chat from "./pages/Chatapp";
+
+function App(){
+  const [user, setUser] = useState(null);
+  const [page, setPage] = useState("login");
 
   useEffect(() => {
-    // Load old messages
-    socket.emit("get_messages");
-
-    socket.on("load_messages", (data) => {
-      setChat(data);
+    checkUser();
+    const {
+      data: {subscription},
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
     });
 
-    // Listen for new messages
-    socket.on("receive_message", (data) => {
-      setChat((prev) => [...prev, data]);
-    });
-
-    return () => {
-      socket.off("load_messages");
-      socket.off("receive_message");
-    };
+    return() => subscription.unsubscribe();
   }, []);
 
-  const sendMessage = () => {
-    if (message.trim() === "") return;
+  const checkUser = async() => {
+    const {
+      data: { user },
+    } =await supabase.auth.getUser();
 
-    const data = {
-      message,
-      time: new Date().toLocaleTimeString(),
-    };
-
-    socket.emit("send_message", data);
-    setMessage("");
+    setUser(user);
   };
 
-  return (
-    <div style={{ padding: 20 }}>
-      <h2>Chat App</h2>
+  if(user){
+    return <Chat user = {user}/>
+  }
 
-      <div
-        style={{
-          height: 300,
-          overflowY: "auto",
-          border: "1px solid black",
-          padding: 10,
-        }}
-      >
-        {chat.map((msg, i) => (
-          <div key={i}>
-            <strong>{msg.time}</strong>: {msg.message}
-          </div>
-        ))}
-      </div>
-
-      <input
-        value={message}
-        onChange={(e) => setMessage(e.target.value)}
-        placeholder="Type a message..."
-      />
-
-      <button onClick={sendMessage}>Send</button>
-    </div>
+  return page === "signup" ? (
+    <Signup setPage={setPage} />
+  ) : (
+    <Login setPage={setPage} />
   );
-}
+    }
 
-export default App;
+  export default App;
