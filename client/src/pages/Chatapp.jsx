@@ -3,101 +3,212 @@ import {supabase} from "../supabase";
 import {socket} from "../socket";
 
 function Chatapp({user}) {
+    const [channels, setChannels] = useState([]);
+    const [channelId, setChannelId] = useState(null);
     const [chat, setChat] = useState([]);
     const [message, setMessage] = useState("");
     const[username, setUsername] = useState("");
+    const [newMessages,setNewMessages] = useState(false);
+    const [typingUser, setTypingUser]= useState(null);
 
+    const serverId ="13b863e9-672e-4cee-910e-215364f47230";
     const messagesEndRef = useRef(null);
 
     useEffect(() =>{
-        loadProfile();
-
-        socket.emit("get_messages");
-
-        socket.on("load_messages", (messages)=>{
-            setChat(messages);
-        });
-
-        socket.on("receive_message", (msg)=> {
-            setChat((prev) => [...prev,msg]);
-        });
-
-        return ()=> {
-            socket.off("load_messages");
-            socket.off("receive_message");
+        const handleTyping = ({username}) => {
+            setTypingUser(username);
+            setTimeout(() => setTypingUser(null), 1500);
         };
+
+        socket.on("user_typing",handleTyping);
+
+        return () => socket.off("user_typing", handleTyping);
     }, []);
-        
+
+
     useEffect(() => {
-        messagesEndRef.current?.scrollIntoView({
-            behavior: "smooth",
+        const loadProfile = async () =>{
+            const {data} = await supabase
+            .from("profiles")
+            .select("*")
+            .eq("id", user.id)
+            .single();
+
+            if(data) setUsername(data.username);
+        };
+
+        loadProfile();
+    }, [user.id]);
+
+    //logout logic 
+    const logout = async() =>{
+        await supabase.auth.signOut();
+    };
+    //load channels
+    useEffect(() =>{
+        socket.emit("get_channels", serverId);
+
+        socket.on("load_channels", (data) =>{
+            setChannels(data);
+            if(data.length > 0 && !channelId){
+                setChannelId(prev => prev ?? data[0].id);
+            }
         });
-    }, [chat]);
 
+        return () => socket.off("load_channels");
+    }, []);
 
-    const loadProfile = async () => {
-        const {data} = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id",user.id)
-        .single();
-        setUsername(data.username);
+    //join, load messages and listen
+    useEffect(() => {
+        if(!channelId) return;
+
+        socket.emit("join_channel", channelId);
+
+        
+
+        socket.emit("get_messages", channelId);
+
+        const handleLoad = (msgs) => setChat(msgs);
+        const handleMessage = (msg) => {
+            const atBottom = isNearBottom();
+            setChat((prev) => [...prev,msg]);
+
+            if(!atBottom){
+                setNewMessages(true);
+            }
+        }
+        socket.on("load_messages",handleLoad);
+        socket.on("receive_message", handleMessage);
+
+        return () => {
+             socket.emit("leave_channel", channelId);
+            socket.off("load_messages", handleLoad);
+            socket.off("receive_message", handleMessage);
+        };
+    }, [channelId]);
+
+    const isNearBottom = () => {
+        const container = messagesEndRef.current?.parentElement;
+
+        if(!container) return true;
+
+        return (
+            container.scrollHeight -
+            container.scrollTop -
+            container.clientHeight <80
+        );
     };
 
-    const sendMessage =() =>{
+    //scroll
+    useEffect(()=> {
+        const container = messagesEndRef.current?.parentElement;
+        if(!container) return;
+
+        if(isNearBottom()){
+        messagesEndRef.current?.scrollIntoView({
+            behavior: "smooth",
+        });}
+    }, [chat]);
+
+    //Send Message
+    const sendMessage= () =>{
         if(!message.trim()) return;
 
-        const data ={
+        socket.emit("send_message", {
+            channel_id: channelId,
+            user_id:user.id,
             username,
-            message,
-            
-        };
-
-        socket.emit("send_message", data);
+            content: message,
+        });
 
         setMessage("");
     };
 
-    const logout = async() =>{
-        await supabase.auth.signOut();
-    };
+    return(
+        <div style={{display:"flex", height:"100vh"}}>
 
-    return (
-        <div style ={{maxWidth:700, margin:"20px auto"}}>
-            <h2>Welcome {username}</h2>
+            {/*SideBar*/}
+            <div style ={{width:200, borderRight:"1px solid #ccc", padding:10}}>
+                <h3>Channels</h3>
 
-            <button onClick= {logout}>
-                Logout
-            </button>
-
-            <div style={{border:"1px solid gray", height:"500px", overflowY:"auto",padding:"10px",marginTop: "10px"}}>
-                {chat.map((msg, i)=>(
-                    <div key={i}>
-                        <strong>{msg.username}</strong>
-                        <small>({msg.time})</small>
-
-                        <div>{msg.message}</div>
-                        <br/>
-                        </div>
+                {channels.map((ch) =>(
+                    <div 
+                    key={ch.id}
+                    onClick = {() => setChannelId(ch.id)}
+                    style = {{padding:8, cursor:"pointer", background:ch.id === channelId ? "#ddd" : "transparent",}}>
+                # {ch.name}        
+                
+            </div>
                 ))}
+        </div>
+    
+    {/*Chat area */}
+    <div style= {{flex:1,padding:10}}>
+        <h2>Welcome {username}</h2>
 
-                <div style={{display: "flex",gap: "10px", marginTop: "10px",}}>
-                    <input 
-                    style={{flex :1}}
-                    value={message}
-                    onChange={(e) => setMessage(e.target.value)}
-                    placeholder = "Type message..."
-                    onKeyDown={(e) =>{
-                        if(e.key ==="Enter"){
-                            sendMessage();
-                        }
-                    }}   />
+        <button onClick= {logout}>
+            Logout
+        </button>
 
-                    <button onClick ={sendMessage}>Send</button>
+
+
+        <div style={{height:"80vh", overflowY:"auto"}}>
+            {chat.map((msg,i)=> {
+               const prev = chat[i-1];
+               const isSameUser = prev && prev.username === msg.username;
+
+               return(
+                <div key={i} style ={{marginTop: isSameUser ? 2: 10 }}>
+                    {!isSameUser && (
+                        <strong>{msg.username}</strong>
+                    )}
+
+                    <small style={{marginLeft: 8, color: "gray"}}>
+                        {new Date(msg.created_at).toLocaleTimeString([],{
+                            hour: "2-digit",
+                            minute: "2-digit",
+                        })}
+                    </small>
+
+                    <div>{msg.content}</div>
+                    </div>
+               );
+        })}
+            
+            <div ref={messagesEndRef} />
+        </div>
+
+        {newMessages &&(
+            <div style ={{textAlign:"center", marginBottom:10}}>
+                <button onClick={() => {
+                    messagesEndRef.current?.scrollIntoView({behavior:"smooth"});
+                    setNewMessages(false);
+                }}>New messages ↓ </button>
                 </div>
+        )}
+
+            {/*Input */}
+
+            <div style={{display:"flex", gap:10}}>
+                {typingUser && (
+                    <div style ={{fontSize:12,opacity:0.7}}>
+                        {typingUser} is typing...
+                        </div>
+                )}
+                <input 
+                value = {message}
+                onChange = {(e) => {setMessage(e.target.value);
+                    socket.emit("typing", {channelId,username,});
+
+                }}
+                onKeyDown={(e) => e.key === "Enter" && sendMessage()}
+                style ={{flex:1}} />
+
+                <button onClick = {sendMessage}>Send</button>
             </div>
         </div>
+    </div>
     );
+    }
 
-}
-export default Chatapp;
+    export default Chatapp;

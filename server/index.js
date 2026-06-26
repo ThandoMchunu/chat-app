@@ -23,17 +23,38 @@ const io = new Server(server, {
 });
 
 // When someone connects
-io.on("connection", (socket) => {
-  console.log(`User Connected: ${socket.id}`);
+io.on("connection", (socket)=>{
+  console.log(`Connected: ${socket.id}`);
 
-  // Load previous messages
-  socket.on("get_messages", async () => {
-    const { data, error } = await supabase
-      .from("messages")
-      .select("*")
-      .order("created_at", {ascending: true});
+  //load channels
+  socket.on("get_channels", async (serverId) =>{
+    const {data, error} = await supabase
+    .from("channels")
+    .select("*")
+    .eq("server_id", serverId)
+    .order("name");
 
-    if (error) {
+    if(error){
+      console.error(error);
+      return;
+    }
+
+    socket.emit("load_channels",data);
+  });
+
+  socket.on("leave_channel", (channelId) =>{
+    socket.leave(channelId);
+  });
+
+  //load messages
+  socket.on("get_messages", async (channelId)=> {
+    const{data, error} = await supabase
+    .from("messages")
+    .select("*")
+    .eq("channel_id", channelId)
+    .order("created_at", {ascending: true});
+
+    if(error){
       console.error(error);
       return;
     }
@@ -41,38 +62,52 @@ io.on("connection", (socket) => {
     socket.emit("load_messages", data);
   });
 
-  // User sends a message
-  socket.on("send_message", async (msg) => {
-//console.log("Message Received:", messageData); // Log the received message
-    // Save to database
-    const { error } = await supabase
-      .from("messages")
-      .insert([
-        {
-          username: msg.username,
-          message: msg.message,
-          
-        }
-      ]);
+  //typing indicaton
+  socket.on("typing", ({channelId,username}) => {
+    socket.to(channelId).emit("user_typing",{username});
+  });
 
-    if (error) {
-      console.error("DB insert error",error);
+  //join channel room
+  socket.on("join_channel", (channelId) => {
+    socket.join(channelId);
+    console.log(`${socket.id} joined ${channelId}`);
+  });
+
+  //Send message
+  socket.on("send_message", async (messageData) => {
+
+    console.log("Received:", messageData);
+    const {error} =await supabase
+    .from("messages")
+    .insert([
+      {
+        channel_id: messageData.channel_id,
+        user_id: messageData.user_id,
+        username: messageData.username,
+        content: messageData.content,
+      },
+    ]);
+
+    if(error){
+      console.error(error);
       return;
     }
 
-    // Send to everyone
-    io.emit("receive_message", msg);
+    console.log("Saved successfully");
+
+    io.to(messageData.channel_id).emit(
+      "receive_message",
+      {
+        ...messageData,
+        created_at: new Date().toISOString(),
+      }
+    );
   });
 
-  // Disconnect
-  socket.on("disconnect", () => {
-    console.log(`User Disconnected: ${socket.id}`);
+  socket.on("disconnect", ()=>{
+    console.log(`Disconnected: ${socket.id}`);
   });
 });
-
-// Start server
-server.listen(5000, () => {
-  console.log("Server running on http://localhost:5000");
-});
-
-
+  server.listen(5000, ()=>{
+    console.log("Server running on port 5000");
+  });
